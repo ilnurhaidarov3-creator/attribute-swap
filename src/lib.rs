@@ -1,12 +1,11 @@
-use mod_api::{self, AttackEntityEvent, Flow, Hooks, ServerHost};
+use mod_api::{self, ClientHost, Flow, Hooks};
 
 #[derive(Default)]
 struct Mod;
 
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
-    fn attack_entity(&self, host: &mut dyn ServerHost, _event: &mut AttackEntityEvent<'_>) -> Flow {
-        host.players().non_existent_method();
+    fn non_existent_hook(&self, _host: &mut dyn ClientHost) -> Flow {
         Flow::Continue
     }
 }
