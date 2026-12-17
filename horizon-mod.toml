@@ -1,4 +1,3 @@
-
 id = "mace_swap"
 name = "Mace Swap"
 version = "0.1.0"
@@ -7,4 +6,4 @@ authors = ["User"]
 side = "client"
 
 [native]
-crate_type = "cdylib"
+module = "mace_swap"
