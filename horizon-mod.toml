@@ -5,5 +5,5 @@ description = "Switches from slot 1 to slot 6 when attacking an entity"
 authors = ["User"]
 side = "client"
 
-[native]
-module = ["mace_swap"]
+[[native.module]]
+name = "mace_swap"
