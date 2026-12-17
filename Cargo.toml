@@ -8,4 +8,4 @@ description = "Switches from slot 1 to slot 6 when attacking an entity"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mod_api = { package = "horizon-mod-api", path = ".horizon/sdk/horizon-mod-api" }
+mod_api = { package = "horizon-mod-api", path = ".horizon/sdk/api/crates/horizon-mod-api" }
