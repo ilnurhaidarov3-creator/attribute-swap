@@ -1,12 +1,10 @@
 [package]
-name = "mod-veinminer"
+name = "mace_swap"
 version = "0.1.0"
-edition = "2024"
-license = "MIT"
-description = "Template Horizon mod: hold sneak to vein-mine connected ores and logs."
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
 
 [dependencies]
-# The pinned SDK's API crate, fetched into .horizon/sdk/ by any `cargo horizon-mod` command (the
-# launcher builds against its own copy of the same build). Any other registry dependency must be
-# pinned with `horizon-launcher native-lock .` before building.
-horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+horizon-mod-api = { git = "https://github.com", branch = "main" }
