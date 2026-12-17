@@ -6,7 +6,7 @@ authors = ["Horizon"]
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
 # To build as a sandboxed WebAssembly mod instead, remove [native], add `[package.metadata.horizon] sdk = "..."` to Cargo.toml, and run `cargo horizon-mod build --wasm`.
 api = "0.2"
-side = "server"
+side = "client"
 # registries: "May add blocks, items, mob effects and entity types to your worlds".
 capabilities = ["registries"]
 
