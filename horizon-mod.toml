@@ -5,6 +5,7 @@ description = "Switches from slot 1 to slot 6 when attacking an entity"
 authors = ["User"]
 api = "0.2"
 side = "server"
+capabilities = []
 
 [native]
 game = "26.3"
