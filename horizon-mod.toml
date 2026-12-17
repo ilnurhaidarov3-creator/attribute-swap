@@ -6,4 +6,4 @@ authors = ["User"]
 side = "client"
 
 [native]
-module = "mace_swap"
+module = ["mace_swap"]
