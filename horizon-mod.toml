@@ -1,10 +1,10 @@
 id = "mace_swap"
 name = "Mace Swap"
 version = "0.1.0"
-description = "Switches from slot 1 to slot 6 when attacking from slot 1"
+description = "Switches from slot 1 to slot 6 when attacking an entity"
 authors = ["User"]
 api = "0.2"
-side = "client"
+side = "server"
 capabilities = ["registries"]
 
 [native]
