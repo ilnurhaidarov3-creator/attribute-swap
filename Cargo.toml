@@ -1,10 +1,11 @@
 [package]
 name = "mace_swap"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+description = "Switches from slot 1 to slot 6 when attacking an entity"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-horizon-mod-api = { git = "https://github.com", branch = "main" }
+mod_api = { package = "horizon-mod-api", path = ".horizon/sdk/horizon-mod-api" }
