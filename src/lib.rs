@@ -1,16 +1,20 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mod_api::{
-    ClientAttackTargetEvent, ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent,
-    KeyRegistration, Registrar, RegistrationContext, SettingSpec, Text,
+    ClientAttackTargetEvent, ClientHost, ClientTickPostEvent, Flow, Hooks,
+    KeyMappingPreEvent, KeyRegistration, Registrar, RegistrationContext, SettingSpec,
+    Text,
 };
 
 // Состояние мода
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
 
-// Для режима after_hit: слот, который нужно переключить в client_tick_post
-static PENDING_AFTER_HIT_SLOT: AtomicU8 = AtomicU8::new(0); // 0 = нет ожидания, 1..=9 = целевой слот
+// Флаг: была ли нажата кнопка атаки (левая или правая) в этом тике
+static TRIGGER_ATTACK_PRESSED: AtomicBool = AtomicBool::new(false);
 
-// Для auto_return: исходный слот и задержка
+// Для режима after_hit: целевой слот (1..=9), который нужно переключить в client_tick_post
+static PENDING_AFTER_HIT_SLOT: AtomicU8 = AtomicU8::new(0);
+
+// Для auto_return: исходный слот (1..=9) и задержка
 static PENDING_RETURN_SLOT: AtomicU8 = AtomicU8::new(0);
 static RETURN_DELAY_TICKS: AtomicU8 = AtomicU8::new(0);
 
@@ -20,10 +24,12 @@ pub struct AttributeSwapMod;
 fn toggle_swap_state(host: &mut dyn ClientHost) {
     let next = !SWAP_ENABLED.load(Ordering::Relaxed);
     SWAP_ENABLED.store(next, Ordering::Relaxed);
+
     // Сбрасываем все ожидающие действия при переключении
     PENDING_AFTER_HIT_SLOT.store(0, Ordering::Relaxed);
     PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
     RETURN_DELAY_TICKS.store(0, Ordering::Relaxed);
+    TRIGGER_ATTACK_PRESSED.store(false, Ordering::Relaxed);
 
     let status_text = if next {
         "§aAttribute Swap: ON"
@@ -33,7 +39,7 @@ fn toggle_swap_state(host: &mut dyn ClientHost) {
     let _ = host.show_action_bar(Text::literal(status_text));
 }
 
-/// Проверяет, соответствует ли текущий слот условиям source_slot.
+/// Проверяет, соответствует ли текущий слот условиям `source_slot`.
 fn source_slot_matches(host: &dyn ClientHost) -> bool {
     let current_slot_1_based = host
         .local_player()
@@ -96,7 +102,7 @@ impl Hooks for AttributeSwapMod {
             false,
         ));
 
-        // Регистрируем выбор времени переключения
+        // Настройка времени переключения
         let _ = r.register_setting(SettingSpec::choice(
             "swap_timing",
             "attribute_swap.setting.swap_timing",
@@ -108,7 +114,7 @@ impl Hooks for AttributeSwapMod {
         ));
     }
 
-    /// Обрабатывает нажатие клавиши-переключателя (toggle).
+    /// Обрабатывает нажатие клавиши-переключателя (toggle) и определяет, была ли нажата кнопка атаки.
     fn key_mapping_pre(
         &self,
         host: &mut dyn ClientHost,
@@ -121,6 +127,21 @@ impl Hooks for AttributeSwapMod {
         // Проверяем, что это наш бинд toggle
         if event.mapping.ends_with("toggle") && event.mapping.contains("attribute_swap") {
             toggle_swap_state(host);
+            return Flow::Continue;
+        }
+
+        // Если мод выключен, дальнейшие проверки не нужны
+        if !SWAP_ENABLED.load(Ordering::Relaxed) {
+            return Flow::Continue;
+        }
+
+        // Определяем, какая кнопка должна быть триггером (0 = левая, 1 = правая)
+        let trigger_idx = host.setting_choice("trigger_button").unwrap_or(0);
+        let expected_mapping = if trigger_idx == 1 { "key.use" } else { "key.attack" };
+
+        // Если нажата ожидаемая кнопка, устанавливаем флаг для client_attack_target
+        if event.mapping == expected_mapping {
+            TRIGGER_ATTACK_PRESSED.store(true, Ordering::Relaxed);
         }
 
         Flow::Continue
@@ -132,19 +153,17 @@ impl Hooks for AttributeSwapMod {
         host: &mut dyn ClientHost,
         event: &mut ClientAttackTargetEvent<'_>,
     ) -> Flow {
-        // Мод выключен или нет целей для атаки — ничего не делаем
+        // Мод выключен, нет целей для атаки или не была нажата нужная кнопка
         if !SWAP_ENABLED.load(Ordering::Relaxed) || event.targets.is_empty() {
             return Flow::Continue;
         }
 
-        // Проверяем, что сработал правильный триггер (левый или правый клик)
-        let trigger_idx = host.setting_choice("trigger_button").unwrap_or(0);
-        let expected_mapping = if trigger_idx == 1 { "key.use" } else { "key.attack" };
-        // Примечание: в client_attack_target мы не можем напрямую узнать, какая кнопка была нажата.
-        // Поэтому полагаемся на то, что хук вызывается именно для атаки.
-        // Проверка trigger_button здесь не может быть выполнена напрямую.
-        // Оставляем её для key_mapping_pre, если это необходимо.
-        // Однако для before_hit/after_hit мы просто проверяем, что это атака по сущности.
+        // Проверяем, что атака была инициирована нужной кнопкой (левой или правой)
+        if !TRIGGER_ATTACK_PRESSED.load(Ordering::Relaxed) {
+            return Flow::Continue;
+        }
+        // Сбрасываем флаг, так как атака уже обработана
+        TRIGGER_ATTACK_PRESSED.store(false, Ordering::Relaxed);
 
         if !source_slot_matches(host) {
             return Flow::Continue;
@@ -153,20 +172,33 @@ impl Hooks for AttributeSwapMod {
         let target = target_slot(host);
         let timing = host.setting_choice("swap_timing").unwrap_or(0);
 
+        // Сохраняем исходный слот ДО переключения, если включен auto_return
+        let original_slot = if host.setting_bool("auto_return").unwrap_or(false) {
+            host.local_player()
+                .and_then(|p| p.selected_slot(host))
+                .map(|s| (s as u8) + 1)
+        } else {
+            None
+        };
+
         if timing == 1 {
             // before_hit: переключаем слот немедленно, чтобы удар нанесся целевым предметом.
-            // target_slot возвращает 1..=9, а select_hotbar_slot ожидает 0..=8.
             let _ = host.select_hotbar_slot(target - 1);
-            // Запоминаем исходный слот для auto_return
-            if host.setting_bool("auto_return").unwrap_or(false) {
-                if let Some(current_slot) = host.local_player().and_then(|p| p.selected_slot(host)) {
-                    PENDING_RETURN_SLOT.store((current_slot as u8) + 1, Ordering::Relaxed);
-                    RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
-                }
+
+            // Если включен auto_return, запоминаем исходный слот для возврата
+            if let Some(orig) = original_slot {
+                PENDING_RETURN_SLOT.store(orig, Ordering::Relaxed);
+                RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
             }
         } else {
             // after_hit: удар проходит исходным предметом. Переключение слота произойдет в client_tick_post.
             PENDING_AFTER_HIT_SLOT.store(target, Ordering::Relaxed);
+
+            // Если включен auto_return, запоминаем исходный слот
+            if let Some(orig) = original_slot {
+                PENDING_RETURN_SLOT.store(orig, Ordering::Relaxed);
+                RETURN_DELAY_TICKS.store(2, Ordering::Relaxed); // Задержка: 1 тик на after_hit + 1 тик на возврат
+            }
         }
 
         Flow::Continue
@@ -178,19 +210,10 @@ impl Hooks for AttributeSwapMod {
         let pending_slot = PENDING_AFTER_HIT_SLOT.load(Ordering::Relaxed);
         if pending_slot != 0 {
             PENDING_AFTER_HIT_SLOT.store(0, Ordering::Relaxed);
-            // pending_slot в диапазоне 1..=9, select_hotbar_slot ожидает 0..=8
             let _ = host.select_hotbar_slot(pending_slot - 1);
-
-            // Если включен auto_return, запоминаем исходный слот
-            if host.setting_bool("auto_return").unwrap_or(false) {
-                if let Some(current_slot) = host.local_player().and_then(|p| p.selected_slot(host)) {
-                    PENDING_RETURN_SLOT.store((current_slot as u8) + 1, Ordering::Relaxed);
-                    RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
-                }
-            }
         }
 
-        // 2. Обработка auto_return: возвращаем слот через 1 тик
+        // 2. Обработка auto_return: возвращаем слот через заданную задержку
         let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
         if return_slot == 0 {
             return;
