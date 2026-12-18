@@ -1,7 +1,7 @@
 use mod_api::{
-    ClientAttackTargetEvent, ClientHost, ClientTickPostEvent, Flow, Hooks,
-    InteractionAttempt, InteractionKey, InteractionKeyMappingTriggeredEvent, KeyRegistration,
-    Registrar, RegistrationContext, SettingSpec, Text,
+    ClientAttackTargetEvent, ClientHost, ClientTickPostEvent, Flow, Hooks, InteractionAttempt,
+    InteractionKey, InteractionKeyMappingTriggeredEvent, KeyRegistration, Registrar,
+    RegistrationContext, SettingSpec, Text,
 };
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -29,8 +29,8 @@ fn perform_swap(host: &mut dyn ClientHost) {
     let target_slot = (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
 
     if slot_ok && current_slot_1_based != target_slot {
-        let target_mapping = format!("key.hotbar.{}", target_slot);
-        let _ = host.click_mapping(&target_mapping);
+        // Прямой вызов Inventory.setSelectedSlot (0..=8), как при ванильном бинде на ЛКМ/ПКМ
+        let _ = host.select_hotbar_slot(target_slot - 1);
 
         if host.setting_bool("auto_return").unwrap_or(false) && current_slot_1_based != 0 {
             PENDING_RETURN_SLOT.store(current_slot_1_based, Ordering::Relaxed);
@@ -78,7 +78,6 @@ impl Hooks for AttributeSwapMod {
         ));
     }
 
-    // Срабатывает для ЛКМ (trigger_button == 0) строго при ударе по сущности (не при добыче блоков!)
     fn client_attack_target(
         &self,
         host: &mut dyn ClientHost,
@@ -95,7 +94,6 @@ impl Hooks for AttributeSwapMod {
         Flow::Continue
     }
 
-    // Срабатывает для ПКМ (trigger_button == 1)
     fn interaction_key_mapping_triggered(
         &self,
         host: &mut dyn ClientHost,
@@ -141,7 +139,6 @@ impl Hooks for AttributeSwapMod {
         }
 
         PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
-        let return_mapping = format!("key.hotbar.{}", return_slot);
-        let _ = host.click_mapping(&return_mapping);
+        let _ = host.select_hotbar_slot(return_slot - 1);
     }
 }
