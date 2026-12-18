@@ -6,16 +6,16 @@ use mod_api::{
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
 
-const TOGGLE_KEYS: &[(&str, &str)] = &[
-    ("key.keyboard.r", "R"),
-    ("key.keyboard.f6", "F6"),
-    ("key.keyboard.f7", "F7"),
-    ("key.keyboard.v", "V"),
-    ("key.keyboard.g", "G"),
-    ("key.keyboard.x", "X"),
-    ("key.keyboard.z", "Z"),
-    ("key.keyboard.c", "C"),
-    ("key.keyboard.tab", "Tab"),
+const TOGGLE_KEYS: &[&str] = &[
+    "key.keyboard.r",
+    "key.keyboard.f6",
+    "key.keyboard.f7",
+    "key.keyboard.v",
+    "key.keyboard.g",
+    "key.keyboard.x",
+    "key.keyboard.z",
+    "key.keyboard.c",
+    "key.keyboard.tab",
 ];
 
 #[derive(Default)]
@@ -65,42 +65,6 @@ impl Hooks for AttributeSwapMod {
         ));
     }
 
-    /// Регистрация читаемых названий для всех пунктов настроек
-    fn client_setup(&self, host: &mut dyn ClientHost) {
-        let mut entries = vec![
-            (
-                "attribute_swap.setting.trigger_button".to_string(),
-                "Trigger Button".to_string(),
-            ),
-            (
-                "attribute_swap.option.left".to_string(),
-                "Left Click (Attack)".to_string(),
-            ),
-            (
-                "attribute_swap.option.right".to_string(),
-                "Right Click (Use)".to_string(),
-            ),
-            (
-                "attribute_swap.setting.target_slot".to_string(),
-                "Target Slot (1-9)".to_string(),
-            ),
-            (
-                "attribute_swap.setting.source_slot".to_string(),
-                "Source Slot (0 = Any)".to_string(),
-            ),
-            (
-                "attribute_swap.setting.toggle_key".to_string(),
-                "Toggle Key".to_string(),
-            ),
-        ];
-
-        for (i, (_, label)) in TOGGLE_KEYS.iter().enumerate() {
-            entries.push((format!("attribute_swap.key.{i}"), (*label).to_string()));
-        }
-
-        let _ = host.set_translations("en_us", &entries);
-    }
-
     /// Переключение режима по выбранной клавише + вывод статуса над хотбаром
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action != KeyAction::Press || !host.playing() {
@@ -108,7 +72,7 @@ impl Hooks for AttributeSwapMod {
         }
 
         let key_idx = host.setting_choice("toggle_key").unwrap_or(0) as usize;
-        let (expected_key, _) = TOGGLE_KEYS.get(key_idx).copied().unwrap_or(TOGGLE_KEYS[0]);
+        let expected_key = TOGGLE_KEYS.get(key_idx).copied().unwrap_or(TOGGLE_KEYS[0]);
 
         if event.key == expected_key {
             let next = !SWAP_ENABLED.load(Ordering::Relaxed);
