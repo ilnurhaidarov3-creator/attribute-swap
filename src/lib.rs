@@ -1,8 +1,8 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mod_api::{
-    ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent, KeyRegistration,
-    Registrar, RegistrationContext, SettingSpec, Text,
+    ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent, KeyRegistration, Registrar,
+    RegistrationContext, SettingSpec, Text,
 };
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
 static PENDING_SWAP_SLOT: AtomicU8 = AtomicU8::new(0);
@@ -16,17 +16,13 @@ pub struct AttributeSwapMod;
 impl Hooks for AttributeSwapMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let _ = r.register_key_mapping(
-            KeyRegistration::new("toggle", "key.keyboard.r")
-                .label("key.attribute_swap.toggle"),
+            KeyRegistration::new("toggle", "key.keyboard.r").label("key.attribute_swap.toggle"),
         );
 
         let _ = r.register_setting(SettingSpec::choice(
             "trigger_button",
             "attribute_swap.setting.trigger_button",
-            [
-                "attribute_swap.option.left",
-                "attribute_swap.option.right",
-            ],
+            ["attribute_swap.option.left", "attribute_swap.option.right"],
             0,
         ));
 
@@ -89,7 +85,6 @@ impl Hooks for AttributeSwapMod {
                 (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
 
             if slot_ok && current_slot_1_based != target_slot {
-                // НЕ переключаем до удара! Запоминаем слот, чтобы переключить сразу ПОСЛЕ удара топором
                 PENDING_SWAP_SLOT.store(target_slot, Ordering::Relaxed);
 
                 if host.setting_bool("auto_return").unwrap_or(false) && current_slot_1_based != 0 {
@@ -103,7 +98,6 @@ impl Hooks for AttributeSwapMod {
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
-        // 1. Проверка нажатия бинда вкл/выкл мода
         while host.consume_click("attribute_swap", "toggle") {
             let next = !SWAP_ENABLED.load(Ordering::Relaxed);
             SWAP_ENABLED.store(next, Ordering::Relaxed);
@@ -118,7 +112,6 @@ impl Hooks for AttributeSwapMod {
             let _ = host.show_action_bar(Text::literal(status_text));
         }
 
-        // 2. Свап ПОСЛЕ того, как в этом тике прошёл удар топором (пробил щит)
         let swap_slot = PENDING_SWAP_SLOT.swap(0, Ordering::Relaxed);
         if swap_slot != 0 {
             let target_mapping = format!("key.hotbar.{}", swap_slot);
@@ -126,7 +119,6 @@ impl Hooks for AttributeSwapMod {
             return;
         }
 
-        // 3. Автовозврат на исходный слот (если включён)
         let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
         if return_slot == 0 {
             return;
