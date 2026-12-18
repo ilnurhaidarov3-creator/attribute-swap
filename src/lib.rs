@@ -1,21 +1,40 @@
-use mod_api::{
-    ClientAttackTargetEvent, ClientHost, ClientTickPostEvent, Flow, Hooks, InteractionAttempt,
-    InteractionKey, InteractionKeyMappingTriggeredEvent, KeyRegistration, Registrar,
-    RegistrationContext, SettingSpec, Text,
-};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use mod_api::{
+    ClientAttackTargetEvent, ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent,
+    KeyRegistration, Registrar, RegistrationContext, SettingSpec, Text,
+};
 
+// Состояние мода
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
-static PENDING_SWAP_SLOT: AtomicU8 = AtomicU8::new(0);
-static PENDING_SECOND_HIT: AtomicBool = AtomicBool::new(false);
+
+// Для режима after_hit: слот, который нужно переключить в client_tick_post
+static PENDING_AFTER_HIT_SLOT: AtomicU8 = AtomicU8::new(0); // 0 = нет ожидания, 1..=9 = целевой слот
+
+// Для auto_return: исходный слот и задержка
 static PENDING_RETURN_SLOT: AtomicU8 = AtomicU8::new(0);
 static RETURN_DELAY_TICKS: AtomicU8 = AtomicU8::new(0);
-static IGNORE_NEXT_ATTACK: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 pub struct AttributeSwapMod;
 
-fn trigger_swap(host: &mut dyn ClientHost) {
+fn toggle_swap_state(host: &mut dyn ClientHost) {
+    let next = !SWAP_ENABLED.load(Ordering::Relaxed);
+    SWAP_ENABLED.store(next, Ordering::Relaxed);
+    // Сбрасываем все ожидающие действия при переключении
+    PENDING_AFTER_HIT_SLOT.store(0, Ordering::Relaxed);
+    PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
+    RETURN_DELAY_TICKS.store(0, Ordering::Relaxed);
+
+    let status_text = if next {
+        "§aAttribute Swap: ON"
+    } else {
+        "§cAttribute Swap: OFF"
+    };
+    let _ = host.show_action_bar(Text::literal(status_text));
+}
+
+/// Проверяет, соответствует ли текущий слот условиям source_slot.
+fn source_slot_matches(host: &dyn ClientHost) -> bool {
     let current_slot_1_based = host
         .local_player()
         .and_then(|p| p.selected_slot(host))
@@ -23,80 +42,34 @@ fn trigger_swap(host: &mut dyn ClientHost) {
         .unwrap_or(0);
 
     let source_slot = host.setting_f64("source_slot").unwrap_or(0.0).round() as u8;
-    let slot_ok = if source_slot == 0 {
-        true
+    if source_slot == 0 {
+        true // 0 означает "любой слот"
     } else {
         current_slot_1_based == source_slot
-    };
-
-    let target_slot = (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
-
-    if !slot_ok || current_slot_1_based == target_slot {
-        return;
     }
+}
 
-    let timing_idx = host.setting_choice("swap_timing").unwrap_or(0);
-    let double_hit = host.setting_bool("double_hit").unwrap_or(false);
-    let auto_return = host.setting_bool("auto_return").unwrap_or(false) && current_slot_1_based != 0;
-
-    if timing_idx == 1 && !double_hit {
-        // Режим "До удара" (before_hit): удар сразу идёт целевым предметом
-        let _ = host.select_hotbar_slot(target_slot - 1);
-        if auto_return {
-            PENDING_RETURN_SLOT.store(current_slot_1_based, Ordering::Relaxed);
-            RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
-        }
-    } else {
-        // Режим "После удара" (after_hit) или комбо "Два удара" (Топор -> Булава):
-        // Первый удар уходит текущим предметом (топором), в конце тика ставится булава
-        PENDING_SWAP_SLOT.store(target_slot, Ordering::Relaxed);
-        if double_hit {
-            PENDING_SECOND_HIT.store(true, Ordering::Relaxed);
-        }
-        if auto_return {
-            PENDING_RETURN_SLOT.store(current_slot_1_based, Ordering::Relaxed);
-            RETURN_DELAY_TICKS.store(if double_hit { 2 } else { 1 }, Ordering::Relaxed);
-        }
-    }
+/// Возвращает целевой слот (1..=9), приведённый к диапазону 1..=9.
+fn target_slot(host: &dyn ClientHost) -> u8 {
+    (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9)
 }
 
 #[mod_api::horizon_mod]
 impl Hooks for AttributeSwapMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let _ = r.register_key_mapping(
-            KeyRegistration::new("toggle", "key.keyboard.r").label("key.attribute_swap.toggle"),
+            KeyRegistration::new("toggle", "key.keyboard.r")
+                .label("key.attribute_swap.toggle"),
         );
 
         let _ = r.register_setting(SettingSpec::choice(
             "trigger_button",
             "attribute_swap.setting.trigger_button",
-            ["attribute_swap.option.left", "attribute_swap.option.right"],
-            0,
-        ));
-
-        let _ = r.register_setting(SettingSpec::choice(
-            "swap_timing",
-            "attribute_swap.setting.swap_timing",
             [
-                "attribute_swap.option.after_hit",
-                "attribute_swap.option.before_hit",
+                "attribute_swap.option.left",
+                "attribute_swap.option.right",
             ],
             0,
-        ));
-
-        let _ = r.register_setting(SettingSpec::toggle(
-            "double_hit",
-            "attribute_swap.setting.double_hit",
-            false,
-        ));
-
-        let _ = r.register_setting(SettingSpec::range(
-            "source_slot",
-            "attribute_swap.setting.source_slot",
-            0.0,
-            9.0,
-            1.0,
-            0.0,
         ));
 
         let _ = r.register_setting(SettingSpec::range(
@@ -108,84 +81,116 @@ impl Hooks for AttributeSwapMod {
             6.0,
         ));
 
+        let _ = r.register_setting(SettingSpec::range(
+            "source_slot",
+            "attribute_swap.setting.source_slot",
+            0.0,
+            9.0,
+            1.0,
+            0.0,
+        ));
+
         let _ = r.register_setting(SettingSpec::toggle(
             "auto_return",
             "attribute_swap.setting.auto_return",
             false,
         ));
+
+        // Регистрируем выбор времени переключения
+        let _ = r.register_setting(SettingSpec::choice(
+            "swap_timing",
+            "attribute_swap.setting.swap_timing",
+            [
+                "attribute_swap.option.after_hit",
+                "attribute_swap.option.before_hit",
+            ],
+            0,
+        ));
     }
 
+    /// Обрабатывает нажатие клавиши-переключателя (toggle).
+    fn key_mapping_pre(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut KeyMappingPreEvent<'_>,
+    ) -> Flow {
+        if !event.pressed {
+            return Flow::Continue;
+        }
+
+        // Проверяем, что это наш бинд toggle
+        if event.mapping.ends_with("toggle") && event.mapping.contains("attribute_swap") {
+            toggle_swap_state(host);
+        }
+
+        Flow::Continue
+    }
+
+    /// Центральный хук для атаки. Здесь реализуется логика before_hit и after_hit.
     fn client_attack_target(
         &self,
         host: &mut dyn ClientHost,
         event: &mut ClientAttackTargetEvent<'_>,
     ) -> Flow {
+        // Мод выключен или нет целей для атаки — ничего не делаем
         if !SWAP_ENABLED.load(Ordering::Relaxed) || event.targets.is_empty() {
             return Flow::Continue;
         }
 
-        // Не запускаем цепочку заново от синтетического второго удара
-        if IGNORE_NEXT_ATTACK.swap(false, Ordering::Relaxed) {
+        // Проверяем, что сработал правильный триггер (левый или правый клик)
+        let trigger_idx = host.setting_choice("trigger_button").unwrap_or(0);
+        let expected_mapping = if trigger_idx == 1 { "key.use" } else { "key.attack" };
+        // Примечание: в client_attack_target мы не можем напрямую узнать, какая кнопка была нажата.
+        // Поэтому полагаемся на то, что хук вызывается именно для атаки.
+        // Проверка trigger_button здесь не может быть выполнена напрямую.
+        // Оставляем её для key_mapping_pre, если это необходимо.
+        // Однако для before_hit/after_hit мы просто проверяем, что это атака по сущности.
+
+        if !source_slot_matches(host) {
             return Flow::Continue;
         }
 
-        if host.setting_choice("trigger_button").unwrap_or(0) == 0 {
-            trigger_swap(host);
+        let target = target_slot(host);
+        let timing = host.setting_choice("swap_timing").unwrap_or(0);
+
+        if timing == 1 {
+            // before_hit: переключаем слот немедленно, чтобы удар нанесся целевым предметом.
+            // target_slot возвращает 1..=9, а select_hotbar_slot ожидает 0..=8.
+            let _ = host.select_hotbar_slot(target - 1);
+            // Запоминаем исходный слот для auto_return
+            if host.setting_bool("auto_return").unwrap_or(false) {
+                if let Some(current_slot) = host.local_player().and_then(|p| p.selected_slot(host)) {
+                    PENDING_RETURN_SLOT.store((current_slot as u8) + 1, Ordering::Relaxed);
+                    RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
+                }
+            }
+        } else {
+            // after_hit: удар проходит исходным предметом. Переключение слота произойдет в client_tick_post.
+            PENDING_AFTER_HIT_SLOT.store(target, Ordering::Relaxed);
         }
 
         Flow::Continue
     }
 
-    fn interaction_key_mapping_triggered(
-        &self,
-        host: &mut dyn ClientHost,
-        event: &mut InteractionKeyMappingTriggeredEvent,
-    ) -> Flow {
-        if !SWAP_ENABLED.load(Ordering::Relaxed) {
-            return Flow::Continue;
-        }
-
-        if host.setting_choice("trigger_button").unwrap_or(0) == 1
-            && event.key == InteractionKey::Use
-            && event.attempt == InteractionAttempt::Press
-        {
-            trigger_swap(host);
-        }
-
-        Flow::Continue
-    }
-
+    /// Выполняет отложенные действия: переключение слота после удара (after_hit) и возврат слота (auto_return).
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
-        while host.consume_click("attribute_swap", "toggle") {
-            let next = !SWAP_ENABLED.load(Ordering::Relaxed);
-            SWAP_ENABLED.store(next, Ordering::Relaxed);
-            PENDING_SWAP_SLOT.store(0, Ordering::Relaxed);
-            PENDING_SECOND_HIT.store(false, Ordering::Relaxed);
-            PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
+        // 1. Обработка after_hit: переключаем слот, если был запрос
+        let pending_slot = PENDING_AFTER_HIT_SLOT.load(Ordering::Relaxed);
+        if pending_slot != 0 {
+            PENDING_AFTER_HIT_SLOT.store(0, Ordering::Relaxed);
+            // pending_slot в диапазоне 1..=9, select_hotbar_slot ожидает 0..=8
+            let _ = host.select_hotbar_slot(pending_slot - 1);
 
-            let status_text = if next {
-                "§aAttribute Swap: ON"
-            } else {
-                "§cAttribute Swap: OFF"
-            };
-            let _ = host.show_action_bar(Text::literal(status_text));
+            // Если включен auto_return, запоминаем исходный слот
+            if host.setting_bool("auto_return").unwrap_or(false) {
+                if let Some(current_slot) = host.local_player().and_then(|p| p.selected_slot(host)) {
+                    PENDING_RETURN_SLOT.store((current_slot as u8) + 1, Ordering::Relaxed);
+                    RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
+                }
+            }
         }
 
-        // Этап 1: В конце тика первого удара (топором) переключаем слот на булаву
-        let swap_slot = PENDING_SWAP_SLOT.swap(0, Ordering::Relaxed);
-        if swap_slot != 0 {
-            let _ = host.select_hotbar_slot(swap_slot - 1);
-            return;
-        }
-
-        // Этап 2: На следующий тик (когда булава уже в руке) наносим второй удар булавой!
-        if PENDING_SECOND_HIT.swap(false, Ordering::Relaxed) {
-            IGNORE_NEXT_ATTACK.store(true, Ordering::Relaxed);
-            let _ = host.click_mapping("key.attack");
-            return;
-        }
-
-        // Этап 3: Автовозврат на исходный слот (если включён)
+        // 2. Обработка auto_return: возвращаем слот через 1 тик
         let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
         if return_slot == 0 {
             return;
