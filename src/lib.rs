@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mod_api::{
-    ClientHost, Flow, Hooks, KeyMappingPreEvent, KeyRegistration, Registrar,
-    RegistrationContext, SettingSpec, Text,
+    ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent, KeyRegistration,
+    Registrar, RegistrationContext, SettingSpec, Text,
 };
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -125,7 +125,7 @@ impl Hooks for AttributeSwapMod {
     }
 
     /// Возврат на исходный слот через 1 тик при включённом Auto Return
-    fn client_tick_post(&self, host: &mut dyn ClientHost) {
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
         let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
         if return_slot == 0 {
             return;
