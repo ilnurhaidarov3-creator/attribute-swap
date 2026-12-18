@@ -1,8 +1,7 @@
 id = "attribute_swap"
 name = "Attribute Swap"
 version = "0.3.0"
-description = "Switches to target slot on click when toggled"
-
+description = "Toggles binding target hotbar slot to attack or use key"
 authors = ["User"]
 api = "0.2"
 side = "client"
