@@ -1,114 +1,129 @@
-use std::fs;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use mod_api::{ClientHost, Flow, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent};
+use mod_api::{
+    ClientHost, Flow, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, Registrar,
+    RegistrationContext, SettingSpec, Text,
+};
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
 
-struct Config {
-    toggle_key: String,
-    trigger_mapping: String,
-    target_slot: u8,
-    source_slot: u8,
-}
+const TOGGLE_KEYS: &[(&str, &str)] = &[
+    ("key.keyboard.r", "R"),
+    ("key.keyboard.f6", "F6"),
+    ("key.keyboard.f7", "F7"),
+    ("key.keyboard.v", "V"),
+    ("key.keyboard.g", "G"),
+    ("key.keyboard.x", "X"),
+    ("key.keyboard.z", "Z"),
+    ("key.keyboard.c", "C"),
+    ("key.keyboard.tab", "Tab"),
+];
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            toggle_key: "key.keyboard.r".to_string(),
-            trigger_mapping: "key.attack".to_string(),
-            target_slot: 6,
-            source_slot: 0,
-        }
-    }
-}
-
-fn config_path() -> PathBuf {
-    PathBuf::from("config").join("attr_swap.toml")
-}
-
-fn load_config() -> Config {
-    let path = config_path();
-    if let Ok(content) = fs::read_to_string(&path) {
-        let mut cfg = Config::default();
-        for line in content.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
-                let key = k.trim();
-                let val = v.trim().trim_matches('"').trim_matches('\'');
-                match key {
-                    "toggle_key" => cfg.toggle_key = val.to_string(),
-                    "trigger_button" => {
-                        cfg.trigger_mapping = match val.to_lowercase().as_str() {
-                            "right" | "rmb" | "key.use" => "key.use".to_string(),
-                            _ => "key.attack".to_string(),
-                        };
-                    }
-                    "target_slot" => {
-                        if let Ok(n) = val.parse::<u8>() {
-                            if (1..=9).contains(&n) {
-                                cfg.target_slot = n;
-                            }
-                        }
-                    }
-                    "source_slot" => {
-                        if let Ok(n) = val.parse::<u8>() {
-                            if (0..=9).contains(&n) {
-                                cfg.source_slot = n;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        return cfg;
-    }
-
-    let default_text = "\
-# Клавиша для включения/выключения бинда (например: key.keyboard.r, key.keyboard.f6)
-toggle_key = \"key.keyboard.r\"
-
-# Кнопка-триггер: \"left\" (ЛКМ / key.attack) или \"right\" (ПКМ / key.use)
-trigger_button = \"left\"
-
-# На какой слот переключаться в тот же тик при клике (1..9)
-target_slot = 6
-
-# С какого слота срабатывать (1..9). Укажите 0, чтобы срабатывало с любого слота
-source_slot = 0
-";
-    let _ = fs::create_dir_all("config");
-    let _ = fs::write(&path, default_text);
-    Config::default()
-}
-
-pub struct AttrSwapMod;
-
-impl Default for AttrSwapMod {
-    fn default() -> Self {
-        let _ = load_config();
-        Self
-    }
-}
+#[derive(Default)]
+pub struct AttributeSwapMod;
 
 #[mod_api::horizon_mod]
-impl Hooks for AttrSwapMod {
+impl Hooks for AttributeSwapMod {
+    /// Регистрация виджетов настроек в меню Options -> Mods -> Attribute Swap -> Config
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        let _ = r.register_setting(SettingSpec::choice(
+            "trigger_button",
+            "attribute_swap.setting.trigger_button",
+            [
+                "attribute_swap.option.left",
+                "attribute_swap.option.right",
+            ],
+            0,
+        ));
+
+        let _ = r.register_setting(SettingSpec::range(
+            "target_slot",
+            "attribute_swap.setting.target_slot",
+            1.0,
+            9.0,
+            1.0,
+            6.0,
+        ));
+
+        let _ = r.register_setting(SettingSpec::range(
+            "source_slot",
+            "attribute_swap.setting.source_slot",
+            0.0,
+            9.0,
+            1.0,
+            0.0,
+        ));
+
+        let key_labels: Vec<String> = (0..TOGGLE_KEYS.len())
+            .map(|i| format!("attribute_swap.key.{i}"))
+            .collect();
+
+        let _ = r.register_setting(SettingSpec::choice(
+            "toggle_key",
+            "attribute_swap.setting.toggle_key",
+            key_labels,
+            0, // По умолчанию R
+        ));
+    }
+
+    /// Регистрация читаемых названий для всех пунктов настроек
+    fn client_setup(&self, host: &mut dyn ClientHost) {
+        let mut entries = vec![
+            (
+                "attribute_swap.setting.trigger_button".to_string(),
+                "Trigger Button".to_string(),
+            ),
+            (
+                "attribute_swap.option.left".to_string(),
+                "Left Click (Attack)".to_string(),
+            ),
+            (
+                "attribute_swap.option.right".to_string(),
+                "Right Click (Use)".to_string(),
+            ),
+            (
+                "attribute_swap.setting.target_slot".to_string(),
+                "Target Slot (1-9)".to_string(),
+            ),
+            (
+                "attribute_swap.setting.source_slot".to_string(),
+                "Source Slot (0 = Any)".to_string(),
+            ),
+            (
+                "attribute_swap.setting.toggle_key".to_string(),
+                "Toggle Key".to_string(),
+            ),
+        ];
+
+        for (i, (_, label)) in TOGGLE_KEYS.iter().enumerate() {
+            entries.push((format!("attribute_swap.key.{i}"), (*label).to_string()));
+        }
+
+        let _ = host.set_translations("en_us", &entries);
+    }
+
+    /// Переключение режима по выбранной клавише + вывод статуса над хотбаром
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action != KeyAction::Press || !host.playing() {
             return;
         }
 
-        let cfg = load_config();
-        if event.key == cfg.toggle_key {
-            let prev = SWAP_ENABLED.load(Ordering::Relaxed);
-            SWAP_ENABLED.store(!prev, Ordering::Relaxed);
+        let key_idx = host.setting_choice("toggle_key").unwrap_or(0) as usize;
+        let (expected_key, _) = TOGGLE_KEYS.get(key_idx).copied().unwrap_or(TOGGLE_KEYS[0]);
+
+        if event.key == expected_key {
+            let next = !SWAP_ENABLED.load(Ordering::Relaxed);
+            SWAP_ENABLED.store(next, Ordering::Relaxed);
+
+            let status_text = if next {
+                "§aAttribute Swap: ON"
+            } else {
+                "§cAttribute Swap: OFF"
+            };
+            let _ = host.show_action_bar(Text::literal(status_text));
         }
     }
 
+    /// Срабатывание свапа слота в тот же тик при нажатии ЛКМ или ПКМ
     fn key_mapping_pre(
         &self,
         host: &mut dyn ClientHost,
@@ -118,18 +133,27 @@ impl Hooks for AttrSwapMod {
             return Flow::Continue;
         }
 
-        let cfg = load_config();
-        if event.mapping == cfg.trigger_mapping {
-            let slot_ok = if cfg.source_slot == 0 {
+        let trigger_idx = host.setting_choice("trigger_button").unwrap_or(0);
+        let expected_mapping = if trigger_idx == 1 {
+            "key.use"
+        } else {
+            "key.attack"
+        };
+
+        if event.mapping == expected_mapping {
+            let source_slot = host.setting_f64("source_slot").unwrap_or(0.0).round() as u8;
+            let slot_ok = if source_slot == 0 {
                 true
             } else if let Some(player) = host.local_player() {
-                player.selected_slot(host) == Some((cfg.source_slot - 1) as usize)
+                player.selected_slot(host) == Some((source_slot - 1) as usize)
             } else {
                 true
             };
 
             if slot_ok {
-                let target_mapping = format!("key.hotbar.{}", cfg.target_slot);
+                let target_slot = (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8)
+                    .clamp(1, 9);
+                let target_mapping = format!("key.hotbar.{}", target_slot);
                 let _ = host.click_mapping(&target_mapping);
             }
         }
