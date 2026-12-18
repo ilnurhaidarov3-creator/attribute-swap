@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use mod_api::prelude::*;
 use mod_api::{ClientHost, Flow, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent};
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -96,7 +95,7 @@ impl Default for AttrSwapMod {
     }
 }
 
-#[mod_api::hooks]
+#[mod_api::horizon_mod]
 impl Hooks for AttrSwapMod {
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action != KeyAction::Press || !host.playing() {
@@ -124,7 +123,7 @@ impl Hooks for AttrSwapMod {
             let slot_ok = if cfg.source_slot == 0 {
                 true
             } else if let Some(player) = host.local_player() {
-                player.selected_slot(host) == (cfg.source_slot - 1)
+                player.selected_slot(host) == Some((cfg.source_slot - 1) as usize)
             } else {
                 true
             };
