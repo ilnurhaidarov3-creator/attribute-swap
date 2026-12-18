@@ -6,13 +6,14 @@ use mod_api::{
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
+static PENDING_SWAP_SLOT: AtomicU8 = AtomicU8::new(0);
 static PENDING_RETURN_SLOT: AtomicU8 = AtomicU8::new(0);
 static RETURN_DELAY_TICKS: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Default)]
 pub struct AttributeSwapMod;
 
-fn perform_swap(host: &mut dyn ClientHost) {
+fn arm_swap(host: &mut dyn ClientHost) {
     let current_slot_1_based = host
         .local_player()
         .and_then(|p| p.selected_slot(host))
@@ -29,8 +30,8 @@ fn perform_swap(host: &mut dyn ClientHost) {
     let target_slot = (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
 
     if slot_ok && current_slot_1_based != target_slot {
-        // Прямой вызов Inventory.setSelectedSlot (0..=8), как при ванильном бинде на ЛКМ/ПКМ
-        let _ = host.select_hotbar_slot(target_slot - 1);
+        // Не меняем слот ДО удара! Сменим в конце этого же тика через select_hotbar_slot
+        PENDING_SWAP_SLOT.store(target_slot, Ordering::Relaxed);
 
         if host.setting_bool("auto_return").unwrap_or(false) && current_slot_1_based != 0 {
             PENDING_RETURN_SLOT.store(current_slot_1_based, Ordering::Relaxed);
@@ -88,7 +89,7 @@ impl Hooks for AttributeSwapMod {
         }
 
         if host.setting_choice("trigger_button").unwrap_or(0) == 0 {
-            perform_swap(host);
+            arm_swap(host);
         }
 
         Flow::Continue
@@ -107,7 +108,7 @@ impl Hooks for AttributeSwapMod {
             && event.key == InteractionKey::Use
             && event.attempt == InteractionAttempt::Press
         {
-            perform_swap(host);
+            arm_swap(host);
         }
 
         Flow::Continue
@@ -117,6 +118,7 @@ impl Hooks for AttributeSwapMod {
         while host.consume_click("attribute_swap", "toggle") {
             let next = !SWAP_ENABLED.load(Ordering::Relaxed);
             SWAP_ENABLED.store(next, Ordering::Relaxed);
+            PENDING_SWAP_SLOT.store(0, Ordering::Relaxed);
             PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
 
             let status_text = if next {
@@ -125,6 +127,13 @@ impl Hooks for AttributeSwapMod {
                 "§cAttribute Swap: OFF"
             };
             let _ = host.show_action_bar(Text::literal(status_text));
+        }
+
+        // Переключаем слот ПОСЛЕ удара мечом/топором (в конце этого же тика)
+        let swap_slot = PENDING_SWAP_SLOT.swap(0, Ordering::Relaxed);
+        if swap_slot != 0 {
+            let _ = host.select_hotbar_slot(swap_slot - 1);
+            return;
         }
 
         let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
