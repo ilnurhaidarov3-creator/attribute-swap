@@ -1,1 +1,18 @@
+{
+  "attribute_swap.setting.trigger_button": "Trigger Button",
+  "attribute_swap.option.left": "Left Click (Attack)",
+  "attribute_swap.option.right": "Right Click (Use)",
+  "attribute_swap.setting.target_slot": "Target Slot (1-9)",
+  "attribute_swap.setting.source_slot": "Source Slot (0 = Any)",
+  "attribute_swap.setting.toggle_key": "Toggle Key",
+  "attribute_swap.key.0": "R",
+  "attribute_swap.key.1": "F6",
+  "attribute_swap.key.2": "F7",
+  "attribute_swap.key.3": "V",
+  "attribute_swap.key.4": "G",
+  "attribute_swap.key.5": "X",
+  "attribute_swap.key.6": "Z",
+  "attribute_swap.key.7": "C",
+  "attribute_swap.key.8": "Tab"
+}
 
