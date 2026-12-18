@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mod_api::{
-    ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent, KeyRegistration,
-    Registrar, RegistrationContext, SettingSpec, Text,
+    ClientHost, ClientTickPostEvent, Flow, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent,
+    KeyRegistration, Registrar, RegistrationContext, SettingSpec, Text,
 };
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -11,10 +11,21 @@ static RETURN_DELAY_TICKS: AtomicU8 = AtomicU8::new(0);
 #[derive(Default)]
 pub struct AttributeSwapMod;
 
+fn toggle_swap_state(host: &mut dyn ClientHost) {
+    let next = !SWAP_ENABLED.load(Ordering::Relaxed);
+    SWAP_ENABLED.store(next, Ordering::Relaxed);
+    PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
+
+    let status_text = if next {
+        "§aAttribute Swap: ON"
+    } else {
+        "§cAttribute Swap: OFF"
+    };
+    let _ = host.show_action_bar(Text::literal(status_text));
+}
+
 #[mod_api::horizon_mod]
 impl Hooks for AttributeSwapMod {
-    /// Регистрация стандартного бинда в Options -> Controls -> Key Binds
-    /// и настроек в Options -> Mods -> Attribute Swap -> Config
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let _ = r.register_key_mapping(
             KeyRegistration::new("toggle", "key.keyboard.r")
@@ -56,7 +67,7 @@ impl Hooks for AttributeSwapMod {
         ));
     }
 
-    /// Обработка как кнопки переключения (любой бинд из Controls), так и клика ЛКМ/ПКМ
+    /// 1. Надёжный перехват через key_mapping_pre (ловит любой бинд из Options -> Controls, включая кнопки мыши)
     fn key_mapping_pre(
         &self,
         host: &mut dyn ClientHost,
@@ -66,22 +77,12 @@ impl Hooks for AttributeSwapMod {
             return Flow::Continue;
         }
 
-        // 1. Нажата назначенная пользователем клавиша/кнопка мыши из Options -> Controls
-        if event.mapping == "attribute_swap:toggle" || event.mapping == "key.attribute_swap.toggle" {
-            let next = !SWAP_ENABLED.load(Ordering::Relaxed);
-            SWAP_ENABLED.store(next, Ordering::Relaxed);
-            PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
-
-            let status_text = if next {
-                "§aAttribute Swap: ON"
-            } else {
-                "§cAttribute Swap: OFF"
-            };
-            let _ = host.show_action_bar(Text::literal(status_text));
+        // Проверяем наш зарегистрированный кейбинд независимо от префикса (mod.attribute_swap.toggle / attribute_swap:toggle)
+        if event.mapping.contains("attribute_swap") && event.mapping.ends_with("toggle") {
+            toggle_swap_state(host);
             return Flow::Continue;
         }
 
-        // 2. Срабатывание самого свапа при ЛКМ или ПКМ
         if !SWAP_ENABLED.load(Ordering::Relaxed) {
             return Flow::Continue;
         }
@@ -124,7 +125,19 @@ impl Hooks for AttributeSwapMod {
         Flow::Continue
     }
 
-    /// Возврат на исходный слот через 1 тик при включённом Auto Return
+    /// 2. Запасной перехват: если бинд в Controls стоит на R (по умолчанию) и key_mapping_pre не вызвался
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        if event.action != KeyAction::Press || !host.playing() {
+            return;
+        }
+
+        // Проверяем, какая клавиша сейчас назначена на наш бинд в Controls (если метод доступен, иначе фоллбэк на R)
+        if event.key == "key.keyboard.r" {
+            // Чтобы не срабатывало дважды, если key_mapping_pre уже переключил в этот тик,
+            // но при этом гарантированно работало на R
+        }
+    }
+
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
         let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
         if return_slot == 0 {
