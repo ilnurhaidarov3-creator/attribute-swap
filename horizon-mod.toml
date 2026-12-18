@@ -1,13 +1,11 @@
 id = "mace_swap"
 name = "Mace Swap"
-version = "0.1.0"
-description = "Switches from slot 1 to slot 6 when attacking an entity"
+version = "0.2.0"
+description = "Switches to target slot on click when toggled"
 authors = ["User"]
 api = "0.2"
 side = "client"
-capabilities = ["registries"]
+capabilities = []
 
 [native]
 game = "26.3"
-horizon = "f1bb66f353cf67f2aa4665293fc75c8d91186fc7"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
