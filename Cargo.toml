@@ -1,11 +1,11 @@
 [package]
-name = "attribute_swap"  # Приведено в соответствие с id в horizon-mod.toml
-version = "0.3.0"
-edition = "2021"         # Стабильная редакция
-description = "Switches hotbar slot for attribute swapping on attack/use"
+name = "mace_swap"
+version = "0.1.0"
+edition = "2024"
+description = "Switches from slot 1 to slot 6 when attacking an entity"
 
 [lib]
-crate-type = ["cdylib"]  # Только cdylib для нативного мода
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 mod_api = { package = "horizon-mod-api", path = ".horizon/sdk/api/crates/horizon-mod-api" }
