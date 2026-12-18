@@ -5,8 +5,7 @@ description = "Toggles binding target hotbar slot to attack or use key"
 authors = ["User"]
 api = "0.2"
 side = "client"
-capabilities = ["registries", "input"]
-experimental = ["input"]  # input пока экспериментальный
+capabilities = ["registries"]
 
 [native]
 game = "26.3"
