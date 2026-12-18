@@ -1,34 +1,26 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mod_api::{
-    ClientHost, Flow, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, Registrar,
+    ClientHost, Flow, Hooks, KeyMappingPreEvent, KeyRegistration, Registrar,
     RegistrationContext, SettingSpec, Text,
 };
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
-/// Слот (1..=9), на который нужно вернуться; 0 = возврат не запланирован
 static PENDING_RETURN_SLOT: AtomicU8 = AtomicU8::new(0);
-/// Счётчик тиков ожидания перед возвратом
 static RETURN_DELAY_TICKS: AtomicU8 = AtomicU8::new(0);
-
-const TOGGLE_KEYS: &[(&str, &str)] = &[
-    ("key.keyboard.r", "R"),
-    ("key.keyboard.f6", "F6"),
-    ("key.keyboard.f7", "F7"),
-    ("key.keyboard.v", "V"),
-    ("key.keyboard.g", "G"),
-    ("key.keyboard.x", "X"),
-    ("key.keyboard.z", "Z"),
-    ("key.keyboard.c", "C"),
-    ("key.keyboard.tab", "Tab"),
-];
 
 #[derive(Default)]
 pub struct AttributeSwapMod;
 
 #[mod_api::horizon_mod]
 impl Hooks for AttributeSwapMod {
-    /// Регистрация виджетов настроек в меню Options -> Mods -> Attribute Swap -> Config
+    /// Регистрация стандартного бинда в Options -> Controls -> Key Binds
+    /// и настроек в Options -> Mods -> Attribute Swap -> Config
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        let _ = r.register_key_mapping(
+            KeyRegistration::new("toggle", "key.keyboard.r")
+                .label("key.attribute_swap.toggle"),
+        );
+
         let _ = r.register_setting(SettingSpec::choice(
             "trigger_button",
             "attribute_swap.setting.trigger_button",
@@ -62,29 +54,20 @@ impl Hooks for AttributeSwapMod {
             "attribute_swap.setting.auto_return",
             false,
         ));
-
-        let key_labels: Vec<String> = (0..TOGGLE_KEYS.len())
-            .map(|i| format!("attribute_swap.key.{i}"))
-            .collect();
-
-        let _ = r.register_setting(SettingSpec::choice(
-            "toggle_key",
-            "attribute_swap.setting.toggle_key",
-            key_labels,
-            0, // По умолчанию R
-        ));
     }
 
-    /// Переключение режима по выбранной клавише + вывод статуса над хотбаром
-    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
-        if event.action != KeyAction::Press || !host.playing() {
-            return;
+    /// Обработка как кнопки переключения (любой бинд из Controls), так и клика ЛКМ/ПКМ
+    fn key_mapping_pre(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut KeyMappingPreEvent<'_>,
+    ) -> Flow {
+        if !event.pressed {
+            return Flow::Continue;
         }
 
-        let key_idx = host.setting_choice("toggle_key").unwrap_or(0) as usize;
-        let expected_key = TOGGLE_KEYS.get(key_idx).copied().unwrap_or(TOGGLE_KEYS[0]);
-
-        if event.key == expected_key {
+        // 1. Нажата назначенная пользователем клавиша/кнопка мыши из Options -> Controls
+        if event.mapping == "attribute_swap:toggle" || event.mapping == "key.attribute_swap.toggle" {
             let next = !SWAP_ENABLED.load(Ordering::Relaxed);
             SWAP_ENABLED.store(next, Ordering::Relaxed);
             PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
@@ -95,16 +78,11 @@ impl Hooks for AttributeSwapMod {
                 "§cAttribute Swap: OFF"
             };
             let _ = host.show_action_bar(Text::literal(status_text));
+            return Flow::Continue;
         }
-    }
 
-    /// Срабатывание свапа слота в тот же тик при нажатии ЛКМ или ПКМ
-    fn key_mapping_pre(
-        &self,
-        host: &mut dyn ClientHost,
-        event: &mut KeyMappingPreEvent<'_>,
-    ) -> Flow {
-        if !event.pressed || !SWAP_ENABLED.load(Ordering::Relaxed) {
+        // 2. Срабатывание самого свапа при ЛКМ или ПКМ
+        if !SWAP_ENABLED.load(Ordering::Relaxed) {
             return Flow::Continue;
         }
 
@@ -132,12 +110,10 @@ impl Hooks for AttributeSwapMod {
             let target_slot =
                 (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
 
-            // Не срабатываем, если мы уже держим целевой слот
             if slot_ok && current_slot_1_based != target_slot {
                 let target_mapping = format!("key.hotbar.{}", target_slot);
                 let _ = host.click_mapping(&target_mapping);
 
-                // Если включён Auto Return — запоминаем исходный слот и вернёмся на него через 1 тик
                 if host.setting_bool("auto_return").unwrap_or(false) && current_slot_1_based != 0 {
                     PENDING_RETURN_SLOT.store(current_slot_1_based, Ordering::Relaxed);
                     RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
@@ -148,7 +124,7 @@ impl Hooks for AttributeSwapMod {
         Flow::Continue
     }
 
-    /// Возврат на исходный слот после завершения тика удара / рывка
+    /// Возврат на исходный слот через 1 тик при включённом Auto Return
     fn client_tick_post(&self, host: &mut dyn ClientHost) {
         let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
         if return_slot == 0 {
