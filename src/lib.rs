@@ -1,8 +1,8 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mod_api::{
-    ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent,
-    KeyRegistration, Registrar, RegistrationContext, SettingSpec, Text,
+    ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent, KeyRegistration, Registrar,
+    RegistrationContext, SettingSpec, Text,
 };
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
 
@@ -35,17 +35,13 @@ fn toggle_swap_state(host: &mut dyn ClientHost) {
 impl Hooks for AttributeSwapMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         let _ = r.register_key_mapping(
-            KeyRegistration::new("toggle", "key.keyboard.r")
-                .label("key.attribute_swap.toggle"),
+            KeyRegistration::new("toggle", "key.keyboard.r").label("key.attribute_swap.toggle"),
         );
 
         let _ = r.register_setting(SettingSpec::choice(
             "trigger_button",
             "attribute_swap.setting.trigger_button",
-            [
-                "attribute_swap.option.left",
-                "attribute_swap.option.right",
-            ],
+            ["attribute_swap.option.left", "attribute_swap.option.right"],
             0,
         ));
 
