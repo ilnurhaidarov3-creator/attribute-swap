@@ -1,7 +1,8 @@
-id = "mace_swap"
-name = "Mace Swap"
-version = "0.2.0"
+id = "attribute_swap"
+name = "Attribute Swap"
+version = "0.3.0"
 description = "Switches to target slot on click when toggled"
+
 authors = ["User"]
 api = "0.2"
 side = "client"
