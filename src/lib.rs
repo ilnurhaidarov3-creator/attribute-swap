@@ -1,21 +1,25 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use mod_api::{
     ClientHost, Flow, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent, Registrar,
     RegistrationContext, SettingSpec, Text,
 };
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
+/// Слот (1..=9), на который нужно вернуться; 0 = возврат не запланирован
+static PENDING_RETURN_SLOT: AtomicU8 = AtomicU8::new(0);
+/// Счётчик тиков ожидания перед возвратом
+static RETURN_DELAY_TICKS: AtomicU8 = AtomicU8::new(0);
 
-const TOGGLE_KEYS: &[&str] = &[
-    "key.keyboard.r",
-    "key.keyboard.f6",
-    "key.keyboard.f7",
-    "key.keyboard.v",
-    "key.keyboard.g",
-    "key.keyboard.x",
-    "key.keyboard.z",
-    "key.keyboard.c",
-    "key.keyboard.tab",
+const TOGGLE_KEYS: &[(&str, &str)] = &[
+    ("key.keyboard.r", "R"),
+    ("key.keyboard.f6", "F6"),
+    ("key.keyboard.f7", "F7"),
+    ("key.keyboard.v", "V"),
+    ("key.keyboard.g", "G"),
+    ("key.keyboard.x", "X"),
+    ("key.keyboard.z", "Z"),
+    ("key.keyboard.c", "C"),
+    ("key.keyboard.tab", "Tab"),
 ];
 
 #[derive(Default)]
@@ -53,6 +57,12 @@ impl Hooks for AttributeSwapMod {
             0.0,
         ));
 
+        let _ = r.register_setting(SettingSpec::toggle(
+            "auto_return",
+            "attribute_swap.setting.auto_return",
+            false,
+        ));
+
         let key_labels: Vec<String> = (0..TOGGLE_KEYS.len())
             .map(|i| format!("attribute_swap.key.{i}"))
             .collect();
@@ -77,6 +87,7 @@ impl Hooks for AttributeSwapMod {
         if event.key == expected_key {
             let next = !SWAP_ENABLED.load(Ordering::Relaxed);
             SWAP_ENABLED.store(next, Ordering::Relaxed);
+            PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
 
             let status_text = if next {
                 "§aAttribute Swap: ON"
@@ -105,23 +116,53 @@ impl Hooks for AttributeSwapMod {
         };
 
         if event.mapping == expected_mapping {
+            let current_slot_1_based = host
+                .local_player()
+                .and_then(|p| p.selected_slot(host))
+                .map(|s| (s as u8) + 1)
+                .unwrap_or(0);
+
             let source_slot = host.setting_f64("source_slot").unwrap_or(0.0).round() as u8;
             let slot_ok = if source_slot == 0 {
                 true
-            } else if let Some(player) = host.local_player() {
-                player.selected_slot(host) == Some((source_slot - 1) as usize)
             } else {
-                true
+                current_slot_1_based == source_slot
             };
 
-            if slot_ok {
-                let target_slot = (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8)
-                    .clamp(1, 9);
+            let target_slot =
+                (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
+
+            // Не срабатываем, если мы уже держим целевой слот
+            if slot_ok && current_slot_1_based != target_slot {
                 let target_mapping = format!("key.hotbar.{}", target_slot);
                 let _ = host.click_mapping(&target_mapping);
+
+                // Если включён Auto Return — запоминаем исходный слот и вернёмся на него через 1 тик
+                if host.setting_bool("auto_return").unwrap_or(false) && current_slot_1_based != 0 {
+                    PENDING_RETURN_SLOT.store(current_slot_1_based, Ordering::Relaxed);
+                    RETURN_DELAY_TICKS.store(1, Ordering::Relaxed);
+                }
             }
         }
 
         Flow::Continue
+    }
+
+    /// Возврат на исходный слот после завершения тика удара / рывка
+    fn client_tick_post(&self, host: &mut dyn ClientHost) {
+        let return_slot = PENDING_RETURN_SLOT.load(Ordering::Relaxed);
+        if return_slot == 0 {
+            return;
+        }
+
+        let delay = RETURN_DELAY_TICKS.load(Ordering::Relaxed);
+        if delay > 0 {
+            RETURN_DELAY_TICKS.store(delay - 1, Ordering::Relaxed);
+            return;
+        }
+
+        PENDING_RETURN_SLOT.store(0, Ordering::Relaxed);
+        let return_mapping = format!("key.hotbar.{}", return_slot);
+        let _ = host.click_mapping(&return_mapping);
     }
 }
