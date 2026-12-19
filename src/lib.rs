@@ -5,23 +5,28 @@ use mod_api::{
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
+static SYNTHETIC_CLICK: AtomicBool = AtomicBool::new(false);
 
 // Этапы комбо:
-// 0 = ожидание
-// 1 = удар топором прошёл -> пора сменить слот на булаву
-// 2 = слот сменён -> пора нанести удар булавой
-// 3 = удар булавой нанесён -> пора вернуть слот (если auto_return)
+// 0 = ожидание клика игрока
+// 1 = удар топором прошёл -> переключаем на булаву и бьём булавой
+// 2 = удар булавой прошёл -> возвращаем слот топора (если включён auto_return)
 static COMBO_STAGE: AtomicU8 = AtomicU8::new(0);
 static SAVED_SOURCE_SLOT: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Default)]
 pub struct AttributeSwapMod;
 
+fn reset_combo() {
+    COMBO_STAGE.store(0, Ordering::Relaxed);
+    SAVED_SOURCE_SLOT.store(0, Ordering::Relaxed);
+    SYNTHETIC_CLICK.store(false, Ordering::Relaxed);
+}
+
 fn toggle_swap_state(host: &mut dyn ClientHost) {
     let next = !SWAP_ENABLED.load(Ordering::Relaxed);
     SWAP_ENABLED.store(next, Ordering::Relaxed);
-    COMBO_STAGE.store(0, Ordering::Relaxed);
-    SAVED_SOURCE_SLOT.store(0, Ordering::Relaxed);
+    reset_combo();
 
     let status_text = if next {
         "§aShield Break + Mace: ON"
@@ -60,7 +65,7 @@ impl Hooks for AttributeSwapMod {
             0.0,
             9.0,
             1.0,
-            1.0,
+            0.0,
         ));
 
         let _ = r.register_setting(SettingSpec::toggle(
@@ -75,6 +80,11 @@ impl Hooks for AttributeSwapMod {
         host: &mut dyn ClientHost,
         event: &mut KeyMappingPreEvent<'_>,
     ) -> Flow {
+        // Пропускаем синтетические клики, вызванные самим модом
+        if SYNTHETIC_CLICK.load(Ordering::Relaxed) {
+            return Flow::Continue;
+        }
+
         if !event.pressed {
             return Flow::Continue;
         }
@@ -84,11 +94,11 @@ impl Hooks for AttributeSwapMod {
             return Flow::Continue;
         }
 
-        if !SWAP_ENABLED.load(Ordering::Relaxed) {
+        if !SWAP_ENABLED.load(Ordering::Relaxed) || !host.playing() {
             return Flow::Continue;
         }
 
-        // Если комбо уже запущено, игнорируем его собственные синтетические клики
+        // Если комбо уже выполняется, не запускаем его повторно
         if COMBO_STAGE.load(Ordering::Relaxed) != 0 {
             return Flow::Continue;
         }
@@ -107,7 +117,7 @@ impl Hooks for AttributeSwapMod {
                 .map(|s| (s as u8) + 1)
                 .unwrap_or(0);
 
-            let source_slot = host.setting_f64("source_slot").unwrap_or(1.0).round() as u8;
+            let source_slot = host.setting_f64("source_slot").unwrap_or(0.0).round() as u8;
             let slot_ok = if source_slot == 0 {
                 true
             } else {
@@ -117,9 +127,9 @@ impl Hooks for AttributeSwapMod {
             let target_slot =
                 (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
 
-            if slot_ok && current_slot_1_based != target_slot && current_slot_1_based != 0 {
-                // НЕ меняем слот прямо сейчас!
-                // Даём первому клику ударить топором и ставим этап 1 в очередь
+            // Запускаем комбо только если в руке не сама булава
+            if slot_ok && (1..=9).contains(&current_slot_1_based) && current_slot_1_based != target_slot
+            {
                 SAVED_SOURCE_SLOT.store(current_slot_1_based, Ordering::Relaxed);
                 COMBO_STAGE.store(1, Ordering::Relaxed);
             }
@@ -129,6 +139,13 @@ impl Hooks for AttributeSwapMod {
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
+        if !SWAP_ENABLED.load(Ordering::Relaxed) || !host.playing() {
+            if COMBO_STAGE.load(Ordering::Relaxed) != 0 {
+                reset_combo();
+            }
+            return;
+        }
+
         let stage = COMBO_STAGE.load(Ordering::Relaxed);
         if stage == 0 {
             return;
@@ -136,36 +153,36 @@ impl Hooks for AttributeSwapMod {
 
         match stage {
             1 => {
-                // Тик 1 после удара топором: переключаемся на слот с булавой
+                // Сразу на следующем тике после удара топором:
+                // 1) переключаем слот на булаву
+                // 2) наносим удар булавой
                 let target_slot =
                     (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
                 let target_mapping = format!("key.hotbar.{}", target_slot);
-                let _ = host.click_mapping(&target_mapping);
 
-                COMBO_STAGE.store(2, Ordering::Relaxed);
-            }
-            2 => {
-                // Тик 2: слот уже переключён, наносим второй удар булавой
+                SYNTHETIC_CLICK.store(true, Ordering::Relaxed);
+                let _ = host.click_mapping(&target_mapping);
                 let _ = host.click_mapping("key.attack");
+                SYNTHETIC_CLICK.store(false, Ordering::Relaxed);
 
                 if host.setting_bool("auto_return").unwrap_or(true) {
-                    COMBO_STAGE.store(3, Ordering::Relaxed);
+                    COMBO_STAGE.store(2, Ordering::Relaxed);
                 } else {
-                    COMBO_STAGE.store(0, Ordering::Relaxed);
+                    reset_combo();
                 }
             }
-            3 => {
-                // Тик 3: возвращаем исходный слот (топор)
+            2 => {
+                // Через 1 тик после удара булавой возвращаем исходный слот (топор)
                 let return_slot = SAVED_SOURCE_SLOT.load(Ordering::Relaxed);
                 if (1..=9).contains(&return_slot) {
                     let return_mapping = format!("key.hotbar.{}", return_slot);
+                    SYNTHETIC_CLICK.store(true, Ordering::Relaxed);
                     let _ = host.click_mapping(&return_mapping);
+                    SYNTHETIC_CLICK.store(false, Ordering::Relaxed);
                 }
-                COMBO_STAGE.store(0, Ordering::Relaxed);
+                reset_combo();
             }
-            _ => {
-                COMBO_STAGE.store(0, Ordering::Relaxed);
-            }
+            _ => reset_combo(),
         }
     }
 }
