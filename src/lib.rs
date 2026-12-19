@@ -1,11 +1,12 @@
 use mod_api::{
-    ClientHost, ClientTickPostEvent, Flow, Hooks, KeyMappingPreEvent, KeyRegistration, Registrar,
-    RegistrationContext, SettingSpec, Text,
+    ClientHost, ClientTickPostEvent, Flow, Hooks, InputKeyEvent, KeyAction, KeyMappingPreEvent,
+    KeyRegistration, Registrar, RegistrationContext, SettingSpec, Text,
 };
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
 static SYNTHETIC_CLICK: AtomicBool = AtomicBool::new(false);
+static TOGGLED_THIS_TICK: AtomicBool = AtomicBool::new(false);
 
 // Этапы комбо:
 // 0 = ожидание клика игрока
@@ -24,14 +25,19 @@ fn reset_combo() {
 }
 
 fn toggle_swap_state(host: &mut dyn ClientHost) {
+    // Защита от двойного срабатывания (если сработали и key_mapping_pre, и input_key)
+    if TOGGLED_THIS_TICK.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
     let next = !SWAP_ENABLED.load(Ordering::Relaxed);
     SWAP_ENABLED.store(next, Ordering::Relaxed);
     reset_combo();
 
     let status_text = if next {
-        "§aShield Break + Mace: ON"
+        "[Attribute Swap] Shield Break + Mace: ON"
     } else {
-        "§cShield Break + Mace: OFF"
+        "[Attribute Swap] Shield Break + Mace: OFF"
     };
     let _ = host.show_action_bar(Text::literal(status_text));
 }
@@ -80,7 +86,6 @@ impl Hooks for AttributeSwapMod {
         host: &mut dyn ClientHost,
         event: &mut KeyMappingPreEvent<'_>,
     ) -> Flow {
-        // Пропускаем синтетические клики, вызванные самим модом
         if SYNTHETIC_CLICK.load(Ordering::Relaxed) {
             return Flow::Continue;
         }
@@ -89,7 +94,11 @@ impl Hooks for AttributeSwapMod {
             return Flow::Continue;
         }
 
-        if event.mapping.contains("attribute_swap") && event.mapping.ends_with("toggle") {
+        // Ловим любой формат имени нашего кейбинда: "toggle", "key.attribute_swap.toggle", "mod.attribute_swap.toggle"
+        if event.mapping == "toggle"
+            || event.mapping.ends_with(".toggle")
+            || event.mapping.ends_with(":toggle")
+        {
             toggle_swap_state(host);
             return Flow::Continue;
         }
@@ -98,7 +107,6 @@ impl Hooks for AttributeSwapMod {
             return Flow::Continue;
         }
 
-        // Если комбо уже выполняется, не запускаем его повторно
         if COMBO_STAGE.load(Ordering::Relaxed) != 0 {
             return Flow::Continue;
         }
@@ -127,8 +135,9 @@ impl Hooks for AttributeSwapMod {
             let target_slot =
                 (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
 
-            // Запускаем комбо только если в руке не сама булава
-            if slot_ok && (1..=9).contains(&current_slot_1_based) && current_slot_1_based != target_slot
+            if slot_ok
+                && (1..=9).contains(&current_slot_1_based)
+                && current_slot_1_based != target_slot
             {
                 SAVED_SOURCE_SLOT.store(current_slot_1_based, Ordering::Relaxed);
                 COMBO_STAGE.store(1, Ordering::Relaxed);
@@ -138,7 +147,16 @@ impl Hooks for AttributeSwapMod {
         Flow::Continue
     }
 
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        // Резервный перехват клавиши R, если кастомный mapping не попал в key_mapping_pre
+        if event.action == KeyAction::Press && host.playing() && event.key == "key.keyboard.r" {
+            toggle_swap_state(host);
+        }
+    }
+
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
+        TOGGLED_THIS_TICK.store(false, Ordering::Relaxed);
+
         if !SWAP_ENABLED.load(Ordering::Relaxed) || !host.playing() {
             if COMBO_STAGE.load(Ordering::Relaxed) != 0 {
                 reset_combo();
@@ -153,9 +171,6 @@ impl Hooks for AttributeSwapMod {
 
         match stage {
             1 => {
-                // Сразу на следующем тике после удара топором:
-                // 1) переключаем слот на булаву
-                // 2) наносим удар булавой
                 let target_slot =
                     (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
                 let target_mapping = format!("key.hotbar.{}", target_slot);
@@ -172,7 +187,6 @@ impl Hooks for AttributeSwapMod {
                 }
             }
             2 => {
-                // Через 1 тик после удара булавой возвращаем исходный слот (топор)
                 let return_slot = SAVED_SOURCE_SLOT.load(Ordering::Relaxed);
                 if (1..=9).contains(&return_slot) {
                     let return_mapping = format!("key.hotbar.{}", return_slot);
