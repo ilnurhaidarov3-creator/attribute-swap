@@ -6,4 +6,7 @@
   "attribute_swap.setting.target_slot": "Target Slot (1-9)",
   "attribute_swap.setting.source_slot": "Source Slot (0 = Any)",
   "attribute_swap.setting.auto_return": "Auto Return Slot"
+  "attribute_swap.setting.mode": "Mode",
+  "attribute_swap.mode.attribute_swap": "Attribute Swap",
+  "attribute_swap.mode.stun_slam": "Stun Slam"
 }
