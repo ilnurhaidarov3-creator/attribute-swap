@@ -8,38 +8,44 @@ static SWAP_ENABLED: AtomicBool = AtomicBool::new(false);
 static SYNTHETIC_CLICK: AtomicBool = AtomicBool::new(false);
 static TOGGLED_THIS_TICK: AtomicBool = AtomicBool::new(false);
 
-// Этапы комбо:
-// 0 = ожидание клика игрока
-// 1 = удар топором прошёл -> переключаем на булаву и бьём булавой
-// 2 = удар булавой прошёл -> возвращаем слот топора (если включён auto_return)
+// Этапы для Stun Slam:
+// 0 = ожидание
+// 1 = удар топором прошёл -> переключаем на булаву и бьём
+// 2 = удар булавой прошёл -> возвращаем слот (если auto_return)
 static COMBO_STAGE: AtomicU8 = AtomicU8::new(0);
 static SAVED_SOURCE_SLOT: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Default)]
 pub struct AttributeSwapMod;
 
-fn reset_combo() {
+fn reset_state() {
     COMBO_STAGE.store(0, Ordering::Relaxed);
     SAVED_SOURCE_SLOT.store(0, Ordering::Relaxed);
     SYNTHETIC_CLICK.store(false, Ordering::Relaxed);
 }
 
 fn toggle_swap_state(host: &mut dyn ClientHost) {
-    // Защита от двойного срабатывания (если сработали и key_mapping_pre, и input_key)
     if TOGGLED_THIS_TICK.swap(true, Ordering::Relaxed) {
         return;
     }
 
     let next = !SWAP_ENABLED.load(Ordering::Relaxed);
     SWAP_ENABLED.store(next, Ordering::Relaxed);
-    reset_combo();
+    reset_state();
+
+    let mode_idx = host.setting_choice("mode").unwrap_or(1);
+    let mode_name = if mode_idx == 0 {
+        "Attribute Swap"
+    } else {
+        "Stun Slam"
+    };
 
     let status_text = if next {
-        "[Attribute Swap] Shield Break + Mace: ON"
+        format!("[{}] ON", mode_name)
     } else {
-        "[Attribute Swap] Shield Break + Mace: OFF"
+        format!("[{}] OFF", mode_name)
     };
-    let _ = host.show_action_bar(Text::literal(status_text));
+    let _ = host.show_action_bar(Text::literal(&status_text));
 }
 
 #[mod_api::horizon_mod]
@@ -48,6 +54,17 @@ impl Hooks for AttributeSwapMod {
         let _ = r.register_key_mapping(
             KeyRegistration::new("toggle", "key.keyboard.r").label("key.attribute_swap.toggle"),
         );
+
+        // Режим работы: 0 = Attribute Swap, 1 = Stun Slam
+        let _ = r.register_setting(SettingSpec::choice(
+            "mode",
+            "attribute_swap.setting.mode",
+            [
+                "attribute_swap.mode.attribute_swap",
+                "attribute_swap.mode.stun_slam",
+            ],
+            1,
+        ));
 
         let _ = r.register_setting(SettingSpec::choice(
             "trigger_button",
@@ -94,7 +111,6 @@ impl Hooks for AttributeSwapMod {
             return Flow::Continue;
         }
 
-        // Ловим любой формат имени нашего кейбинда: "toggle", "key.attribute_swap.toggle", "mod.attribute_swap.toggle"
         if event.mapping == "toggle"
             || event.mapping.ends_with(".toggle")
             || event.mapping.ends_with(":toggle")
@@ -119,28 +135,36 @@ impl Hooks for AttributeSwapMod {
         };
 
         if event.mapping == expected_mapping {
-            let current_slot_1_based = host
+            let current_slot = host
                 .local_player()
                 .and_then(|p| p.selected_slot(host))
                 .map(|s| (s as u8) + 1)
                 .unwrap_or(0);
 
             let source_slot = host.setting_f64("source_slot").unwrap_or(0.0).round() as u8;
-            let slot_ok = if source_slot == 0 {
-                true
-            } else {
-                current_slot_1_based == source_slot
-            };
-
+            let slot_ok = source_slot == 0 || current_slot == source_slot;
             let target_slot =
                 (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
 
-            if slot_ok
-                && (1..=9).contains(&current_slot_1_based)
-                && current_slot_1_based != target_slot
-            {
-                SAVED_SOURCE_SLOT.store(current_slot_1_based, Ordering::Relaxed);
-                COMBO_STAGE.store(1, Ordering::Relaxed);
+            if slot_ok && (1..=9).contains(&current_slot) && current_slot != target_slot {
+                let mode_idx = host.setting_choice("mode").unwrap_or(1);
+
+                if mode_idx == 0 {
+                    // Режим Attribute Swap: меняем слот ДО удара
+                    let target_mapping = format!("key.hotbar.{}", target_slot);
+                    SYNTHETIC_CLICK.store(true, Ordering::Relaxed);
+                    let _ = host.click_mapping(&target_mapping);
+                    SYNTHETIC_CLICK.store(false, Ordering::Relaxed);
+
+                    if host.setting_bool("auto_return").unwrap_or(true) {
+                        SAVED_SOURCE_SLOT.store(current_slot, Ordering::Relaxed);
+                        COMBO_STAGE.store(2, Ordering::Relaxed);
+                    }
+                } else {
+                    // Режим Stun Slam: даём топору ударить первым, а в client_tick_post бьём булавой
+                    SAVED_SOURCE_SLOT.store(current_slot, Ordering::Relaxed);
+                    COMBO_STAGE.store(1, Ordering::Relaxed);
+                }
             }
         }
 
@@ -148,7 +172,6 @@ impl Hooks for AttributeSwapMod {
     }
 
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
-        // Резервный перехват клавиши R, если кастомный mapping не попал в key_mapping_pre
         if event.action == KeyAction::Press && host.playing() && event.key == "key.keyboard.r" {
             toggle_swap_state(host);
         }
@@ -159,7 +182,7 @@ impl Hooks for AttributeSwapMod {
 
         if !SWAP_ENABLED.load(Ordering::Relaxed) || !host.playing() {
             if COMBO_STAGE.load(Ordering::Relaxed) != 0 {
-                reset_combo();
+                reset_state();
             }
             return;
         }
@@ -171,6 +194,7 @@ impl Hooks for AttributeSwapMod {
 
         match stage {
             1 => {
+                // Stun Slam шаг 1: переключаемся на булаву и бьём
                 let target_slot =
                     (host.setting_f64("target_slot").unwrap_or(6.0).round() as u8).clamp(1, 9);
                 let target_mapping = format!("key.hotbar.{}", target_slot);
@@ -183,10 +207,11 @@ impl Hooks for AttributeSwapMod {
                 if host.setting_bool("auto_return").unwrap_or(true) {
                     COMBO_STAGE.store(2, Ordering::Relaxed);
                 } else {
-                    reset_combo();
+                    reset_state();
                 }
             }
             2 => {
+                // Возврат на исходный слот (общий для обоих режимов)
                 let return_slot = SAVED_SOURCE_SLOT.load(Ordering::Relaxed);
                 if (1..=9).contains(&return_slot) {
                     let return_mapping = format!("key.hotbar.{}", return_slot);
@@ -194,9 +219,9 @@ impl Hooks for AttributeSwapMod {
                     let _ = host.click_mapping(&return_mapping);
                     SYNTHETIC_CLICK.store(false, Ordering::Relaxed);
                 }
-                reset_combo();
+                reset_state();
             }
-            _ => reset_combo(),
+            _ => reset_state(),
         }
     }
 }
